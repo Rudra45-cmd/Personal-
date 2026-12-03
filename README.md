@@ -24,7 +24,16 @@ The production server serves the built app and API on port `3001`.
 
 The `render.yaml` Blueprint configures one Node web service and a 10 GB persistent disk mounted at `/var/data`. In Render, choose **New → Blueprint**, connect this repository, and apply the Blueprint. The `starter` web plan and persistent disk are paid Render resources.
 
-The local `data/` directory is intentionally excluded from Git. To migrate an existing library, securely transfer its contents to the mounted `/var/data` volume; do not add photos, account records, or password hashes to the public repository. Set `APP_URL` to the final HTTPS URL if password reset or share links need a custom domain.
+The local `data/` directory is intentionally excluded from Git. To migrate it, set a unique `PIXORA_MIGRATION_TOKEN` in Render's environment settings, stop the local server, and run the transfer script from this workspace over HTTPS:
+
+```sh
+read -s -p "Migration token: " PIXORA_MIGRATION_TOKEN; echo
+export PIXORA_MIGRATION_TOKEN
+node scripts/migrate-data.mjs https://your-service.onrender.com
+unset PIXORA_MIGRATION_TOKEN
+```
+
+Use the same high-entropy token in Render and in your local shell. The endpoint refuses to overwrite an existing hosted library and disables the token after a successful import; remove the token from Render's settings afterward. This transfers account records and original photos directly to your host. Never add photos, account records, tokens, or password hashes to the public repository. Set `APP_URL` to the final HTTPS URL if password reset or share links need a custom domain.
 
 ## Storage and configuration
 

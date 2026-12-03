@@ -19,6 +19,7 @@ const maxFileSize = 50 * 1024 * 1024;
 const storageLimit = 5 * 1024 * 1024 * 1024;
 const publicStorageLimit = 5 * 1024 * 1024 * 1024;
 const trashRetentionMs = 30 * 24 * 60 * 60 * 1000;
+const migrationUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024, files: 1 } });
 
 type User = { id: string; email: string; name: string; passwordHash: string; avatarPhotoId?: string | null; createdAt: string };
 type Photo = {
@@ -34,6 +35,7 @@ type AuthedRequest = Request & { user?: User };
 
 const emptyDb = (): Database => ({ users: [], photos: [], albums: [], sessions: [], shares: [], resets: [] });
 let writeQueue = Promise.resolve();
+let migrationInProgress = false;
 
 async function loadDb(): Promise<Database> {
   await writeQueue;
@@ -181,6 +183,61 @@ function hasValidImageSignature(buffer: Buffer, mimeType: string) {
 }
 
 app.get("/api/health", (_req, res) => res.json({ ok: true }));
+app.post("/api/admin/import", rateLimit({ windowMs: 15 * 60 * 1000, limit: 3, standardHeaders: true, legacyHeaders: false }), (req, res, next) => {
+  const configuredToken = process.env.PIXORA_MIGRATION_TOKEN;
+  const suppliedToken = req.get("authorization")?.replace(/^Bearer\s+/i, "");
+  if (!configuredToken || !suppliedToken || !timingSafeEqual(Buffer.from(hash(configuredToken)), Buffer.from(hash(suppliedToken)))) return res.status(404).json({ error: "Not found." });
+  if (migrationInProgress) return res.status(409).json({ error: "A migration is already in progress." });
+  migrationInProgress = true;
+  migrationUpload.single("bundle")(req, res, async (error) => {
+    const writtenFiles: string[] = [];
+    try {
+      if (error) return res.status(400).json({ error: error instanceof multer.MulterError && error.code === "LIMIT_FILE_SIZE" ? "The migration bundle must be smaller than 50 MB." : error.message });
+      if (!req.file) return res.status(400).json({ error: "Attach a migration bundle." });
+      const bundle = JSON.parse(req.file.buffer.toString("utf8")) as { database?: Database; files?: { path?: string; contentBase64?: string }[] };
+      const database = bundle.database;
+      if (!database || !Array.isArray(database.users) || !Array.isArray(database.photos) || !Array.isArray(database.albums) || !Array.isArray(database.sessions) || !Array.isArray(database.shares) || !Array.isArray(database.resets) || !Array.isArray(bundle.files)) {
+        return res.status(400).json({ error: "The migration bundle has an invalid format." });
+      }
+      const existing = await loadDb();
+      if (existing.users.length || existing.photos.length || existing.albums.length) return res.status(409).json({ error: "This hosted library already contains data and cannot be overwritten by a migration." });
+      const fileMap = new Map<string, Buffer>();
+      for (const item of bundle.files) {
+        const relative = item.path;
+        if (typeof relative !== "string" || !/^uploads\/[a-zA-Z0-9-]+\/[a-zA-Z0-9._-]+$/.test(relative) || typeof item.contentBase64 !== "string" || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(item.contentBase64)) {
+          return res.status(400).json({ error: "The migration bundle contains an invalid file path or encoding." });
+        }
+        fileMap.set(relative, Buffer.from(item.contentBase64, "base64"));
+      }
+      for (const photo of database.photos) {
+        const content = typeof photo.userId === "string" && typeof photo.filename === "string" ? fileMap.get(`uploads/${photo.userId}/${photo.filename}`) : undefined;
+        if (!content || path.basename(photo.filename) !== photo.filename || content.length !== photo.size || !hasValidImageSignature(content, photo.mimeType)) {
+          return res.status(400).json({ error: "A photo in the migration bundle is missing its original file." });
+        }
+      }
+      for (const [relative, content] of fileMap) {
+        const destination = path.resolve(dataDir, relative);
+        if (!destination.startsWith(`${uploadDir}${path.sep}`)) return res.status(400).json({ error: "The migration bundle contains an invalid file path." });
+        await mkdir(path.dirname(destination), { recursive: true, mode: 0o700 });
+        await writeFile(destination, content, { mode: 0o600, flag: "wx" });
+        writtenFiles.push(destination);
+      }
+      await updateDb((current) => {
+        if (current.users.length || current.photos.length || current.albums.length) throw new Error("Hosted library data was created during migration.");
+        Object.assign(current, database);
+      });
+      process.env.PIXORA_MIGRATION_TOKEN = "";
+      res.json({ importedUsers: database.users.length, importedPhotos: database.photos.length, importedFiles: fileMap.size });
+    } catch (importError) {
+      await Promise.all(writtenFiles.map((file) => unlink(file).catch((cleanupError: NodeJS.ErrnoException) => {
+        if (cleanupError.code !== "ENOENT") throw cleanupError;
+      })));
+      next(importError);
+    } finally {
+      migrationInProgress = false;
+    }
+  });
+});
 app.post("/api/auth/register", authLimiter, async (req, res, next) => {
   try {
     const { email, name, password } = req.body as { email?: string; name?: string; password?: string };

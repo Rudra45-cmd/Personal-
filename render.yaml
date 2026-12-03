@@ -15,3 +15,5 @@ services:
         value: production
       - key: PIXORA_DATA_DIR
         value: /var/data
+      - key: PIXORA_MIGRATION_TOKEN
+        sync: false
