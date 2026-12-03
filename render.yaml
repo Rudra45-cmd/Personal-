@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: pixora
+    name: pixora-api
     runtime: node
     plan: starter
     buildCommand: npm ci && npm run build
@@ -15,5 +15,33 @@ services:
         value: production
       - key: PIXORA_DATA_DIR
         value: /var/data
+      - key: FRONTEND_URL
+        sync: false
       - key: PIXORA_MIGRATION_TOKEN
         sync: false
+
+  - type: web
+    name: pixora-web
+    runtime: static
+    buildCommand: npm ci && npm run build
+    staticPublishPath: ./dist
+    envVars:
+      - key: VITE_API_URL
+        sync: false
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    headers:
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: Referrer-Policy
+        value: same-origin
+      - path: /*
+        name: Content-Security-Policy
+        value: "default-src 'self'; img-src 'self' blob: data: https://*.onrender.com https://images.unsplash.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self'; connect-src 'self' https://*.onrender.com; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"

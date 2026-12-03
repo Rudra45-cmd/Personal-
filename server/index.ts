@@ -103,6 +103,20 @@ const app = express();
 const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false });
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
+const configuredFrontendOrigin = process.env.FRONTEND_URL?.replace(/\/+$/, "");
+const allowedOrigins = new Set([configuredFrontendOrigin, "http://localhost:5173", "http://127.0.0.1:5173"].filter((origin): origin is string => Boolean(origin)));
+app.use((req, res, next) => {
+  const origin = req.get("Origin");
+  if (origin && allowedOrigins.has(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Access-Control-Allow-Credentials", "true");
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+    res.setHeader("Vary", "Origin");
+  }
+  if (req.method === "OPTIONS") return res.sendStatus(!origin || allowedOrigins.has(origin) ? 204 : 403);
+  next();
+});
 app.use(express.json({ limit: "1mb" }));
 app.use(cookieParser());
 app.use((req, res, next) => {
@@ -171,7 +185,7 @@ function routeParam(value: string | string[] | undefined) {
 }
 
 function appOrigin(req: Request) {
-  return process.env.APP_URL ?? process.env.RENDER_EXTERNAL_URL ?? `${req.protocol}://${req.get("host")}`;
+  return (process.env.APP_URL ?? process.env.RENDER_EXTERNAL_URL ?? `${req.protocol}://${req.get("host")}`).replace(/\/+$/, "");
 }
 
 function hasValidImageSignature(buffer: Buffer, mimeType: string) {
@@ -336,7 +350,7 @@ app.post("/api/auth/forgot-password", authLimiter, async (req, res, next) => {
       host: process.env.SMTP_HOST, port: Number(process.env.SMTP_PORT ?? 587), secure: process.env.SMTP_SECURE === "true",
       auth: process.env.SMTP_USER ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD } : undefined,
     });
-    const origin = appOrigin(req);
+    const origin = configuredFrontendOrigin ?? appOrigin(req);
     await transporter.sendMail({ from: process.env.SMTP_FROM, to: user.email, subject: "Reset your PIXORA password", text: `Reset your password within one hour: ${origin}/?reset=${encodeURIComponent(token)}` });
     res.json({ message: "If an account exists for that email, a reset link is on its way." });
   } catch (error) { next(error); }
@@ -422,9 +436,11 @@ app.get("/api/public/photos/:id/file", async (req, res, next) => {
     const db = await loadDb();
     const photo = db.photos.find((item) => item.id === routeParam(req.params.id) && !item.deletedAt);
     if (!photo) return res.status(404).json({ error: "Photo not found." });
+    const filePath = path.join(uploadDir, photo.userId, photo.filename);
+    if (req.query.download === "true") return res.download(filePath, path.basename(photo.originalName), (error) => { if (error && !res.headersSent) next(error); });
     res.setHeader("Cache-Control", "public, max-age=86400, immutable");
     res.type(photo.mimeType);
-    res.sendFile(path.join(uploadDir, photo.userId, photo.filename), (error) => { if (error && !res.headersSent) next(error); });
+    res.sendFile(filePath, (error) => { if (error && !res.headersSent) next(error); });
   } catch (error) { next(error); }
 });
 
@@ -486,9 +502,11 @@ app.get("/api/photos/:id/file", requireAuth, async (req: AuthedRequest, res, nex
     const db = await loadDb();
     const photo = ownedPhoto(db, req.user!.id, routeParam(req.params.id), true);
     if (!photo) return res.status(404).json({ error: "Photo not found." });
+    const filePath = path.join(uploadDir, photo.userId, photo.filename);
+    if (req.query.download === "true") return res.download(filePath, path.basename(photo.originalName), (error) => { if (error && !res.headersSent) next(error); });
     res.setHeader("Cache-Control", "private, max-age=3600");
     res.type(photo.mimeType);
-    res.sendFile(path.join(uploadDir, photo.userId, photo.filename), (error) => { if (error && !res.headersSent) next(error); });
+    res.sendFile(filePath, (error) => { if (error && !res.headersSent) next(error); });
   } catch (error) { next(error); }
 });
 app.delete("/api/photos/:id", requireAuth, async (req: AuthedRequest, res, next) => {

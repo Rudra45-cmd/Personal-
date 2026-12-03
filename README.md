@@ -18,11 +18,18 @@ npm run build
 npm start
 ```
 
-The production server serves the built app and API on port `3001`.
+The production server and built frontend are available on port `3001`.
 
 ## Deploy to Render
 
-The `render.yaml` Blueprint configures one Node web service and a 10 GB persistent disk mounted at `/var/data`. In Render, choose **New → Blueprint**, connect this repository, and apply the Blueprint. The `starter` web plan and persistent disk are paid Render resources.
+The `render.yaml` Blueprint configures two services: a static Vite site (`pixora-web`) and a Node API (`pixora-api`) with a 10 GB persistent disk mounted at `/var/data`. In Render, choose **New → Blueprint**, connect this repository, and apply the Blueprint. The static site has no compute plan; the API Starter plan and persistent disk are paid resources.
+
+Set the environment URLs to the actual service URLs assigned by Render:
+
+- `VITE_API_URL` on `pixora-web`: the API URL, for example `https://pixora-api.onrender.com`.
+- `FRONTEND_URL` on `pixora-api`: the static site URL, for example `https://pixora-web.onrender.com`.
+
+Save and redeploy after setting these values. The static app uses `VITE_API_URL` at build time; the API uses `FRONTEND_URL` to allow credentialed browser requests and to send password-reset links to the frontend.
 
 The local `data/` directory is intentionally excluded from Git. To migrate it, set a unique `PIXORA_MIGRATION_TOKEN` in Render's environment settings, stop the local server, and run the transfer script from this workspace over HTTPS:
 
