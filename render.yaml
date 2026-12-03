@@ -1,25 +1,19 @@
 services:
+  # PIXORA Node.js API
   - type: web
     name: pixora-api
     runtime: node
-    plan: starter
+    plan: free
     buildCommand: npm ci && npm run build
     startCommand: npm start
     healthCheckPath: /api/health
-    disk:
-      name: pixora-data
-      mountPath: /var/data
-      sizeGB: 10
     envVars:
       - key: NODE_ENV
         value: production
-      - key: PIXORA_DATA_DIR
-        value: /var/data
       - key: FRONTEND_URL
         sync: false
-      - key: PIXORA_MIGRATION_TOKEN
-        sync: false
 
+  # PIXORA React frontend
   - type: web
     name: pixora-web
     runtime: static
@@ -42,6 +36,3 @@ services:
       - path: /*
         name: Referrer-Policy
         value: same-origin
-      - path: /*
-        name: Content-Security-Policy
-        value: "default-src 'self'; img-src 'self' blob: data: https://*.onrender.com https://images.unsplash.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self'; connect-src 'self' https://*.onrender.com; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
